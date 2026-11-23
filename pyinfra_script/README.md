@@ -124,6 +124,23 @@ pyinfra 1.2.3.4 --user myuser --port 12233 install_fail2ban.py
 pyinfra 1.2.3.4 --user myuser --sudo-password '密码' setup_firewall.py
 ```
 
+**直接在服务器本机上执行**（不经过 SSH）：把目标主机写成 `@local`，pyinfra 就会在当前这台机器上直接运行命令。适合已经登录在服务器上、不想从另一台电脑远程操作的情况。此时 pyinfra 需要安装在服务器本机（见上方「用 uv 安装 Python 和 pyinfra」）。
+
+```bash
+cd pyinfra_script
+
+# 当前就是 root（新服务器首次初始化；服务器上没有 sudo 也可以）
+pyinfra @local create_sudo_user.py
+
+# 当前是普通 sudo 用户
+pyinfra @local --sudo-password '密码' setup_firewall.py
+
+# 先试运行，只看将要做什么
+pyinfra @local --dry secure_ssh.py
+```
+
+> `@local` 不走 SSH，所以与 `known_hosts` 无关。但 `check_access.py` 仍然必须在**另一台电脑**上运行——在服务器本机上测不出“从外面能不能登录进来”。
+
 常用参数：
 
 - `--dry`：**试运行**，只显示将要执行的变更，不实际修改服务器（强烈建议每个脚本先 dry 一遍）；
@@ -155,6 +172,11 @@ hosts = ["1.2.3.4", "5.6.7.8"]
 9. verify_server.py       全部完成后再体检一次
 ```
 
+> **第 2、3 步的顺序可以互换，两种顺序都不会锁死：**
+>
+> - 先 `secure_ssh.py`（推荐）：此时还没装 UFW，它会跳过放行这一步；随后 `setup_firewall.py` 通过 `sshd -T` 读到已写入的新端口，放行新端口，并临时保留 22，结尾会提醒你事后关闭 22。
+> - 先 `setup_firewall.py`：此时检测到的是 22，只放行 22；随后 `secure_ssh.py` 发现 UFW 已安装，会自动放行新端口。这种顺序下不会有“记得关闭 22 端口”的提醒，需要自己记得执行 `sudo ufw delete allow 22/tcp`（`verify_server.py` 也会指出来）。
+
 ---
 
 ## 各脚本详细说明
@@ -167,11 +189,13 @@ hosts = ["1.2.3.4", "5.6.7.8"]
 TARGET_USERNAME = "i"    # 改为你想要的用户名
 PUBLIC_KEYS = []         # （强烈推荐）填入你的 SSH 公钥
 # 例如：PUBLIC_KEYS = ["ssh-ed25519 AAAAC3... you@example.com"]
+COPY_CURRENT_USER_KEYS = True # 把当前账户（如 root）已有的公钥复制给新用户
 SUDO_TIMESTAMP_TIMEOUT = -1   # sudo 密码记住多久，见下方说明
 ```
 
 - 填写了 `PUBLIC_KEYS`：公钥会自动写入新用户的 `authorized_keys`，运行后可直接密钥登录；
-- 留空 `[]`：只能靠密码登录，不推荐。
+- `COPY_CURRENT_USER_KEYS = True`（默认）：把**当前运行脚本的账户**（通常是 root）已有的公钥一并复制给新用户——你现在登录 root 用的那把密钥可以直接登录新用户，`PUBLIC_KEYS` 留空也行。公钥是按账户分开存放的，所以需要这一步；只追加、不删除已有公钥，带 `from=` / `command=` 等选项前缀的行不会复制；
+- 两者都没有公钥：只能靠密码登录，不推荐。
 
 **无论是否填写公钥，都必须给新用户设置密码**：密钥只负责登录，`sudo` 验证的是用户自己的密码，只有密钥、没有密码的用户无法提权。脚本运行后请用 root 登录服务器执行一次 `passwd 用户名`（脚本结尾会读取实际密码状态并提醒）。这个密码只在登录后给 sudo 用，SSH 仍可保持仅密钥登录。
 
@@ -246,6 +270,20 @@ BANTIME = 86400   # 封禁时长（秒）：24 小时
 FINDTIME = 600    # 观察窗口（秒）：10 分钟
 MAXRETRY = 5      # 窗口内最大失败次数，超过即封禁
 ```
+
+**用文件追加白名单（推荐）**：不想把真实 IP 写进脚本的话，把 `fail2ban_ignoreip.example.txt` 复制为 `fail2ban_ignoreip.txt`（与脚本同目录），每行写一个 IP 或网段：
+
+```text
+203.0.113.10          # 家里的固定 IP
+198.51.100.0/24       # 公司网段
+```
+
+- 文件里的地址会**追加**到脚本内的 `ignoreip_list`，自动去重；文件不存在时只用脚本内的列表；
+- 支持 IPv4 / IPv6 和 CIDR 网段，空行和 `#` 注释会被忽略；
+- 有不合法的内容时，脚本会指出是第几行并**中止，不修改服务器**；
+- `fail2ban_ignoreip.txt` 已加入 `.gitignore`，不会被提交到仓库。
+
+**封禁端口自动跟随 SSH 端口**：脚本用 `sshd -T` 读取 SSH 端口并写入 `[sshd]` 的 `port`（fail2ban 默认只封 22，SSH 换了端口不同步的话封禁不起作用）。读取的是配置文件中的端口，所以请在**重启 sshd 之后**运行本脚本（推荐顺序已是如此）；以后再改 SSH 端口，重新运行一次即可。
 
 默认策略：10 分钟内失败 5 次，封禁 24 小时。调整以上变量即可，配置文件和结尾的汇总输出会同步更新。
 

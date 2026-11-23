@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 .claude/
 .tokensave/
+# 本机的 fail2ban 白名单（含真实 IP，不提交）
+fail2ban_ignoreip.txt

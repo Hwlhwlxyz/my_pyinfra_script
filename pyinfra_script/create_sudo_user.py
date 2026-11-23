@@ -20,6 +20,15 @@ TARGET_USERNAME = "i"
 # 例如：PUBLIC_KEYS = ["ssh-ed25519 AAAAC3... you@example.com"]
 PUBLIC_KEYS = []
 
+# 是否把【当前运行脚本的账户】（通常是 root）已有的公钥，一并复制给新用户。
+# True  = 读取当前账户 ~/.ssh/authorized_keys 中的公钥，写入新用户的 authorized_keys，
+#         这样你现在用来登录 root 的那把密钥，可以直接用来登录新用户，无需手动填写 PUBLIC_KEYS。
+# False = 只使用上面 PUBLIC_KEYS 中填写的公钥。
+# 说明：公钥是按账户分开存放的，root 能用密钥登录并不代表新用户也能，所以需要复制这一步。
+#      只会追加，不会删除新用户已有的公钥；带选项前缀的行（如 from="..." / command="..."）
+#      不会被复制，避免把针对 root 的限制条件原样带给新用户。
+COPY_CURRENT_USER_KEYS = True
+
 # sudo 密码的“记住时长”（单位：分钟）。
 # 背景：密钥只负责【登录】，sudo 提权验证的是该用户【自己的密码】，两者互相独立。
 # sudo 验证通过后会把结果缓存一段时间，缓存按“终端会话”区分（timestamp_type=tty）：
@@ -120,6 +129,24 @@ if not IS_ROOT and not HAS_SUDO:
     logger.error("=" * 60)
     sys.exit(1)
 
+# 读取当前连接账户已有的公钥（见顶部 COPY_CURRENT_USER_KEYS 的说明）
+# 读的是自己家目录下的文件，不需要提权；文件不存在时输出为空。
+# 与 secure_ssh.py 相同的匹配规则：只取 ssh-/ecdsa-/sk- 开头的有效公钥行。
+MANUAL_KEYS = [key.strip() for key in PUBLIC_KEYS]
+COPIED_KEYS = []
+if COPY_CURRENT_USER_KEYS:
+    current_keys = host.get_fact(
+        Command,
+        "grep -E '^(ssh-|ecdsa-|sk-)' ~/.ssh/authorized_keys 2>/dev/null || true",
+    )
+    for line in str(current_keys or "").splitlines():
+        line = line.strip()
+        if line and line not in MANUAL_KEYS and line not in COPIED_KEYS:
+            COPIED_KEYS.append(line)
+
+# 最终写入新用户的公钥 = 手动填写的 + 从当前账户复制的（已去重）
+ALL_KEYS = MANUAL_KEYS + COPIED_KEYS
+
 # 0. 确保 sudo 已安装（仅 root 连接时需要处理）
 # 新用户之后要靠 sudo 提权，后续的 secure_ssh.py 等脚本也都依赖 sudo，
 # 所以必须在创建用户之前把它装好。apt.packages 是幂等的：已安装则不做任何事。
@@ -143,7 +170,7 @@ server.user(
     ensure_home=True,     # 创建 /home/your_username
     shell="/bin/bash",    # 设置默认 Shell
     groups=["sudo"],      # 将新创建的用户添加到 sudo 用户组
-    public_keys=PUBLIC_KEYS or None,  # 如已配置公钥，直接写入 authorized_keys
+    public_keys=ALL_KEYS or None,  # 有公钥则写入 authorized_keys（追加，不删除已有的）
     _sudo=USE_SUDO,       # 创建用户需要管理员权限：root 直接执行，普通用户通过 sudo 提权
 )
 
@@ -236,8 +263,11 @@ def print_summary():
     else:
         logger.warning(f"✅ sudo 密码缓存：   输入一次后 {int(SUDO_TIMESTAMP_TIMEOUT)} 分钟内免输")
 
-    if PUBLIC_KEYS:
-        logger.warning(f"✅ SSH 公钥：        已写入 {len(PUBLIC_KEYS)} 个公钥到 authorized_keys")
+    if ALL_KEYS:
+        logger.warning(f"✅ SSH 公钥：        已写入 {len(ALL_KEYS)} 个公钥到 authorized_keys")
+        logger.warning(f"                     （手动填写 {len(PUBLIC_KEYS)} 个，从当前账户复制 {len(COPIED_KEYS)} 个）")
+    elif COPY_CURRENT_USER_KEYS:
+        logger.warning("⚠️  SSH 公钥：        未配置（PUBLIC_KEYS 为空，当前账户也没有可复制的公钥）")
     else:
         logger.warning("⚠️  SSH 公钥：        未配置（PUBLIC_KEYS 为空）")
 
@@ -256,7 +286,7 @@ def print_summary():
         logger.warning("❌ 用户密码：        未设置 —— 该用户目前【无法使用 sudo】")
 
     logger.warning("-" * 60)
-    if PUBLIC_KEYS:
+    if ALL_KEYS:
         logger.warning("🔑 可直接使用密钥登录：")
         logger.warning(f"👉 ssh {TARGET_USERNAME}@你的服务器IP")
     if not has_password:
@@ -264,7 +294,7 @@ def print_summary():
         logger.warning(f"👉 passwd {TARGET_USERNAME}")
         logger.warning("   密钥只管登录，sudo 验证的是这个密码；没有密码就无法提权。")
         logger.warning("   ⚠️ 必须在运行 secure_ssh.py 禁用 root 登录【之前】完成，否则会被锁死！")
-        if not PUBLIC_KEYS:
+        if not ALL_KEYS:
             logger.warning("   （建议同时在脚本顶部填写 PUBLIC_KEYS 后重新运行，改用更安全的密钥登录）")
     logger.warning("=" * 60)
 
