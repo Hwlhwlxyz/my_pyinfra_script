@@ -1,5 +1,5 @@
 # fail2ban 白名单示例
-# 用法：把本文件复制为 fail2ban_ignoreip.txt（与 install_fail2ban.py 同目录），填入你自己的 IP。
+# 用法：把本文件复制为 fail2ban_ignoreip.txt（与 setup/install_fail2ban.py 同目录），填入你自己的 IP。
 #       fail2ban_ignoreip.txt 已加入 .gitignore，不会被提交到仓库。
 #
 # 格式：每行一个 IP 或网段（CIDR），支持 IPv4 / IPv6；空行忽略；# 之后是注释。

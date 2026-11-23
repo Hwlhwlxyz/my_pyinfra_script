@@ -6,8 +6,8 @@ SSH 加固后的“防锁死”登录验证脚本
 ⚠️ 本脚本在【你自己的电脑】上运行（Windows / macOS / Linux 均可），不是在服务器上运行。
 
 为什么需要它：
-  create_sudo_user.py / secure_ssh.py 会创建 sudo 用户、把 SSH 换到新端口、
-  禁止 root 登录、开启 ufw。secure_ssh.py 故意【不】自动重启 sshd，由你手动重启。
+  setup/create_sudo_user.py / setup/secure_ssh.py 会创建 sudo 用户、把 SSH 换到新端口、
+  禁止 root 登录、开启 ufw。setup/secure_ssh.py 故意【不】自动重启 sshd，由你手动重启。
   重启之后，必须先证明“一个全新的登录”能成功、而且登录后能用 sudo，
   才可以关闭手里那个已经登录的旧会话 —— 否则一旦关掉，就可能再也进不去了。
   本脚本用系统自带的 OpenSSH 客户端（ssh 命令）从外部真实地发起新连接，
@@ -40,7 +40,7 @@ SSH 加固后的“防锁死”登录验证脚本
 退出码：
   0 = 可以安全关闭旧会话；1 = 不要关闭旧会话（有问题需要先处理）。
 
-关于 fail2ban（install_fail2ban.py：10 分钟内失败 5 次即封禁 24 小时）：
+关于 fail2ban（setup/install_fail2ban.py：10 分钟内失败 5 次即封禁 24 小时）：
   本脚本中“失败的登录尝试”（尤其是检查 4 故意尝试 root 登录，被拒绝才是正确结果）
   可能会被 fail2ban 计入失败次数（取决于其过滤模式）。请不要在短时间内反复运行；
   已经确认过 root 登录被禁止后，可加 --skip-root-check 跳过该项。
@@ -87,7 +87,7 @@ SUBPROCESS_GRACE = 15
 # 检查 3 在服务器上执行的小脚本。
 # - 写成一行、用 ; 连接，并且【不含任何引号】：
 #   本地不经过 shell（argv 列表），Windows 上也不会被 cmd 的引号规则搞乱；
-#   远端由登录 shell（create_sudo_user.py 设置的是 /bin/bash）执行。
+#   远端由登录 shell（setup/create_sudo_user.py 设置的是 /bin/bash）执行。
 # - 每项结果都以 __KEY__=value 的“标记行”输出，解析时只认标记行，
 #   这样即使 .bashrc 之类打印了杂讯也不影响判断；最后 exit 0，返回码不参与判断。
 # - passwd -S 不带用户名 = 查看自己的密码状态（Debian 的 shadow 版 passwd 允许普通用户这样做）；
@@ -491,7 +491,7 @@ def check_key_login(ssh_bin: str, args) -> CheckResult:
             [f"{reason}：服务器上 {user} 没有你这把公钥，或者本机没有用对私钥"],
             [
                 f"在旧会话中检查：`sudo cat /home/{user}/.ssh/authorized_keys`，里面应有你的公钥（.pub 文件内容）",
-                "没有的话：把公钥填进 create_sudo_user.py 顶部的 PUBLIC_KEYS 后重新运行，或在旧会话中手动追加",
+                "没有的话：把公钥填进 setup/create_sudo_user.py 顶部的 PUBLIC_KEYS 后重新运行，或在旧会话中手动追加",
                 "私钥不是默认文件名（id_ed25519 / id_rsa 等）时，用 --identity 指定正确的私钥",
                 "私钥设置了密码短语（passphrase）时，BatchMode 无法交互输入，会表现得和“没装公钥”一样："
                 "先执行 `ssh-add 私钥路径` 加入 ssh-agent 再运行",
@@ -572,7 +572,7 @@ def check_privilege(ssh_bin: str, args) -> CheckResult:
         return CheckResult(
             "sudo", title, FAIL,
             ["服务器上没有安装 sudo：禁止 root 登录后将无法执行任何管理员操作"],
-            ["在仍以 root 登录的旧会话中执行 `apt install sudo`（或重新运行 create_sudo_user.py，它会自动安装）"],
+            ["在仍以 root 登录的旧会话中执行 `apt install sudo`（或重新运行 setup/create_sudo_user.py，它会自动安装）"],
         )
 
     if m["SUDO_N"] == "ok":
@@ -804,9 +804,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("host", metavar="HOST", help="服务器 IP 或域名")
     parser.add_argument("--user", "-u", required=True,
-                        help="要验证的 sudo 用户名（create_sudo_user.py 中的 TARGET_USERNAME）")
+                        help="要验证的 sudo 用户名（setup/create_sudo_user.py 中的 TARGET_USERNAME）")
     parser.add_argument("--port", "-p", type=port_type, default=22,
-                        help="要验证的 SSH 端口（secure_ssh.py 中的 NEW_SSH_PORT，例如 12233），默认 22")
+                        help="要验证的 SSH 端口（setup/secure_ssh.py 中的 NEW_SSH_PORT，例如 12233），默认 22")
     parser.add_argument("--old-port", type=port_type, default=22,
                         help="加固前 SSH 使用的旧端口，用于检查是否已关闭；与 --port 相同时跳过，默认 22")
     parser.add_argument("--identity", "-i", default=None,

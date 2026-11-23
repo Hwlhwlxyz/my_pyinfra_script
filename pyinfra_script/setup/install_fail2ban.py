@@ -77,10 +77,10 @@ MAXRETRY = 5      # 窗口内最大失败次数，超过即封禁
 # 检测 SSH 端口，写入 [sshd] 的 port 设置。
 # 为什么需要：fail2ban 自带的默认值是 port = ssh（即 22）。SSH 改到其他端口后如果不同步，
 # fail2ban 虽然能识别出攻击者，但封禁规则只作用在 22 端口上，对新端口的爆破起不到拦截作用。
-# 与 setup_firewall.py 相同，使用 `sshd -T` 读取最终生效的配置（含 sshd_config.d/*.conf）；
+# 与 setup/setup_firewall.py 相同，使用 `sshd -T` 读取最终生效的配置（含 sshd_config.d/*.conf）；
 # sshd 可以同时监听多个端口，这里全部写入。
 # 注意：`sshd -T` 读的是【配置文件】中的端口，而不是 sshd 当前实际监听的端口。
-# 如果 secure_ssh.py 已写入新端口但 sshd 还没重启，这里拿到的是新端口——
+# 如果 setup/secure_ssh.py 已写入新端口但 sshd 还没重启，这里拿到的是新端口——
 # 重启之前旧端口暂时不在封禁范围内，重启后即一致。改过 SSH 端口后请重新运行本脚本。
 sshd_port_output = host.get_fact(
     Command,
@@ -143,9 +143,15 @@ server.service(
 
 # 打印执行结果汇总，并从服务器实际读取 fail2ban 运行状态进行验证
 def print_summary():
+    # fail2ban 重启后需要一两秒才能加载完 jail 并开始响应 fail2ban-client。
+    # 上一步刚刚重启了服务，如果立刻查询会得到“未运行”的误报，
+    # 所以这里最多等待 15 秒，每秒重试一次，查询成功就立即返回。
     jail_status = host.get_fact(
         Command,
-        "fail2ban-client status sshd 2>/dev/null || echo '__NOT_RUNNING__'",
+        "i=0; while [ $i -lt 15 ]; do "
+        "out=$(fail2ban-client status sshd 2>/dev/null) && break; "
+        "out='__NOT_RUNNING__'; i=$((i+1)); sleep 1; done; "
+        'echo "$out"',
         _sudo=True,
     )
 

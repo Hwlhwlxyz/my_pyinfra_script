@@ -66,7 +66,7 @@ if not sudo_users or sudo_users.strip() == "":
         "检查项：sudo 普通用户",
         "结  果：未检测到任何具备 sudo 权限的普通用户！",
         "风  险：如果现在禁用 root 登录，您将被彻底锁死在服务器外。",
-        "解决办法：先执行 `create_sudo_user.py` 创建一个具有 sudo 权限的账户。",
+        "解决办法：先执行 `setup/create_sudo_user.py` 创建一个具有 sudo 权限的账户。",
     ])
 
 # 两项检查全部通过，明确告知用户后才开始实际操作

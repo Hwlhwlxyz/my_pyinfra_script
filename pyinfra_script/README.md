@@ -8,13 +8,33 @@
 
 | 脚本 | 作用 |
 |------|------|
-| `create_sudo_user.py` | 创建日常使用的普通用户并授予 sudo 权限，可选写入 SSH 公钥 |
-| `secure_ssh.py` | 更改 SSH 端口、禁止 root 直接登录（含防锁死安全检查） |
-| `setup_firewall.py` | 安装并配置 UFW 防火墙，自动检测并放行 SSH 实际端口 |
-| `install_fail2ban.py` | 安装 fail2ban，自动封禁 SSH 暴力破解来源 IP |
-| `setup_auto_upgrades.py` | 配置 unattended-upgrades 自动安装安全更新 |
+| `setup/create_sudo_user.py` | 创建日常使用的普通用户并授予 sudo 权限，可选写入 SSH 公钥 |
+| `setup/secure_ssh.py` | 更改 SSH 端口、禁止 root 直接登录（含防锁死安全检查） |
+| `setup/setup_firewall.py` | 安装并配置 UFW 防火墙，自动检测并放行 SSH 实际端口 |
+| `setup/install_fail2ban.py` | 安装 fail2ban，自动封禁 SSH 暴力破解来源 IP |
+| `setup/setup_auto_upgrades.py` | 配置 unattended-upgrades 自动安装安全更新 |
 | `verify_server.py` | **只读体检**：通过 pyinfra 一次性核对以上各项在服务器上的实际状态，并找出相互矛盾的配置 |
 | `check_access.py` | **防锁死验证**：在任意外部电脑上运行（不依赖 pyinfra），证明新端口 + 新用户真的能登录、能提权 |
+
+## 目录结构
+
+```
+pyinfra_script/
+├── README.md
+├── verify_server.py          # 检查：通过 pyinfra 对服务器做只读体检
+├── check_access.py           # 检查：在外部电脑上验证能否登录
+├── group_data/
+│   └── all.py                # 连接前自动补齐本机的 known_hosts
+└── setup/                    # 安装 / 加固脚本（每台服务器通常只跑一遍）
+    ├── create_sudo_user.py
+    ├── secure_ssh.py
+    ├── setup_firewall.py
+    ├── install_fail2ban.py
+    ├── setup_auto_upgrades.py
+    └── fail2ban_ignoreip.example.txt
+```
+
+> 所有命令都在 `pyinfra_script` 目录下执行，安装脚本写作 `setup/脚本名.py`。不要 `cd setup` 再执行——那样 `group_data/all.py` 不会被加载。
 
 ## 前置条件
 
@@ -67,7 +87,7 @@ pyinfra --version
 
 ```bash
 uvx pyinfra --version
-uvx pyinfra root@1.2.3.4 create_sudo_user.py
+uvx pyinfra root@1.2.3.4 setup/create_sudo_user.py
 ```
 
 方式 C——在本目录创建独立虚拟环境（适合想固定依赖版本的场景）：
@@ -102,7 +122,7 @@ if (-not (Test-Path "$HOME\.ssh\known_hosts")) { New-Item -ItemType File "$HOME\
 
 - Debian 11/12 或 Ubuntu 20.04+；
 - 能通过 SSH 连接（首次初始化通常用 root，之后建议改用 sudo 用户）；
-- **sudo**：精简版 Debian 镜像默认不带 sudo。`create_sudo_user.py` 用 root 连接时不依赖 sudo，并会自动安装它；其余四个脚本内部都使用 `_sudo=True`，要求服务器上已有 sudo——所以请**务必先运行 `create_sudo_user.py`**（见下方「推荐执行顺序」）；
+- **sudo**：精简版 Debian 镜像默认不带 sudo。`setup/create_sudo_user.py` 用 root 连接时不依赖 sudo，并会自动安装它；其余四个脚本内部都使用 `_sudo=True`，要求服务器上已有 sudo——所以请**务必先运行 `setup/create_sudo_user.py`**（见下方「推荐执行顺序」）；
 - 连接用户必须是 root 或具备 sudo 权限；
 - **无需**在目标服务器上安装 uv / Python / pyinfra——pyinfra 从本地通过 SSH 下发命令。
 
@@ -112,16 +132,16 @@ pyinfra 的命令格式为 `pyinfra <目标主机> <脚本>`：
 
 ```bash
 # 用 root 直接连接（新服务器首次初始化）
-pyinfra root@1.2.3.4 create_sudo_user.py
+pyinfra root@1.2.3.4 setup/create_sudo_user.py
 
 # 用普通 sudo 用户连接
-pyinfra 1.2.3.4 --user myuser secure_ssh.py
+pyinfra 1.2.3.4 --user myuser setup/secure_ssh.py
 
 # SSH 已经改过端口后，需要指定端口连接
-pyinfra 1.2.3.4 --user myuser --port 12233 install_fail2ban.py
+pyinfra 1.2.3.4 --user myuser --port 12233 setup/install_fail2ban.py
 
 # sudo 需要密码时（root 连接或 NOPASSWD 配置下可省略）
-pyinfra 1.2.3.4 --user myuser --sudo-password '密码' setup_firewall.py
+pyinfra 1.2.3.4 --user myuser --sudo-password '密码' setup/setup_firewall.py
 ```
 
 **直接在服务器本机上执行**（不经过 SSH）：把目标主机写成 `@local`，pyinfra 就会在当前这台机器上直接运行命令。适合已经登录在服务器上、不想从另一台电脑远程操作的情况。此时 pyinfra 需要安装在服务器本机（见上方「用 uv 安装 Python 和 pyinfra」）。
@@ -130,13 +150,13 @@ pyinfra 1.2.3.4 --user myuser --sudo-password '密码' setup_firewall.py
 cd pyinfra_script
 
 # 当前就是 root（新服务器首次初始化；服务器上没有 sudo 也可以）
-pyinfra @local create_sudo_user.py
+pyinfra @local setup/create_sudo_user.py
 
 # 当前是普通 sudo 用户
-pyinfra @local --sudo-password '密码' setup_firewall.py
+pyinfra @local --sudo-password '密码' setup/setup_firewall.py
 
 # 先试运行，只看将要做什么
-pyinfra @local --dry secure_ssh.py
+pyinfra @local --dry setup/secure_ssh.py
 ```
 
 > `@local` 不走 SSH，所以与 `known_hosts` 无关。但 `check_access.py` 仍然必须在**另一台电脑**上运行——在服务器本机上测不出“从外面能不能登录进来”。
@@ -154,34 +174,34 @@ pyinfra @local --dry secure_ssh.py
 hosts = ["1.2.3.4", "5.6.7.8"]
 ```
 
-然后 `pyinfra inventory.py secure_ssh.py` 即可批量执行。
+然后 `pyinfra inventory.py setup/secure_ssh.py` 即可批量执行。
 
 ## 推荐执行顺序
 
 按以下顺序执行，可保证每一步都不会把自己锁在服务器外面：
 
 ```
-1. create_sudo_user.py    创建 sudo 用户（并配置公钥）
-2. secure_ssh.py          改端口 + 禁 root（写入配置，不重启服务）
-3. setup_firewall.py      启用 UFW，放行新 SSH 端口
-4. verify_server.py       重启前体检：确认没有「🔒 锁死风险」项再继续
-5. 手动重启 sshd           确认无误后：sudo systemctl restart sshd（不要关闭当前会话）
-6. check_access.py        在外部电脑上验证新端口+新用户能登录、能 sudo，通过后才关闭旧会话
-7. install_fail2ban.py    安装 fail2ban
-8. setup_auto_upgrades.py 配置自动更新
-9. verify_server.py       全部完成后再体检一次
+1. setup/create_sudo_user.py     创建 sudo 用户（并配置公钥）
+2. setup/secure_ssh.py           改端口 + 禁 root（写入配置，不重启服务）
+3. setup/setup_firewall.py       启用 UFW，放行新 SSH 端口
+4. verify_server.py              重启前体检：确认没有「🔒 锁死风险」项再继续
+5. 手动重启 sshd                 确认无误后：sudo systemctl restart sshd（不要关闭当前会话）
+6. check_access.py               在外部电脑上验证新端口+新用户能登录、能 sudo，通过后才关闭旧会话
+7. setup/install_fail2ban.py     安装 fail2ban
+8. setup/setup_auto_upgrades.py  配置自动更新
+9. verify_server.py              全部完成后再体检一次
 ```
 
 > **第 2、3 步的顺序可以互换，两种顺序都不会锁死：**
 >
-> - 先 `secure_ssh.py`（推荐）：此时还没装 UFW，它会跳过放行这一步；随后 `setup_firewall.py` 通过 `sshd -T` 读到已写入的新端口，放行新端口，并临时保留 22，结尾会提醒你事后关闭 22。
-> - 先 `setup_firewall.py`：此时检测到的是 22，只放行 22；随后 `secure_ssh.py` 发现 UFW 已安装，会自动放行新端口。这种顺序下不会有“记得关闭 22 端口”的提醒，需要自己记得执行 `sudo ufw delete allow 22/tcp`（`verify_server.py` 也会指出来）。
+> - 先 `setup/secure_ssh.py`（推荐）：此时还没装 UFW，它会跳过放行这一步；随后 `setup/setup_firewall.py` 通过 `sshd -T` 读到已写入的新端口，放行新端口，并临时保留 22，结尾会提醒你事后关闭 22。
+> - 先 `setup/setup_firewall.py`：此时检测到的是 22，只放行 22；随后 `setup/secure_ssh.py` 发现 UFW 已安装，会自动放行新端口。这种顺序下不会有“记得关闭 22 端口”的提醒，需要自己记得执行 `sudo ufw delete allow 22/tcp`（`verify_server.py` 也会指出来）。
 
 ---
 
 ## 各脚本详细说明
 
-### 1. `create_sudo_user.py` — 创建 sudo 用户
+### 1. `setup/create_sudo_user.py` — 创建 sudo 用户
 
 **运行前修改脚本顶部的变量：**
 
@@ -199,7 +219,7 @@ SUDO_TIMESTAMP_TIMEOUT = -1   # sudo 密码记住多久，见下方说明
 
 **无论是否填写公钥，都必须给新用户设置密码**：密钥只负责登录，`sudo` 验证的是用户自己的密码，只有密钥、没有密码的用户无法提权。脚本运行后请用 root 登录服务器执行一次 `passwd 用户名`（脚本结尾会读取实际密码状态并提醒）。这个密码只在登录后给 sudo 用，SSH 仍可保持仅密钥登录。
 
-> ⚠️ 必须在运行 `secure_ssh.py` 禁用 root 登录**之前**设好密码，否则将没有任何账户能提权。
+> ⚠️ 必须在运行 `setup/secure_ssh.py` 禁用 root 登录**之前**设好密码，否则将没有任何账户能提权。
 
 **sudo 密码记住多久（`SUDO_TIMESTAMP_TIMEOUT`，单位分钟）**：
 
@@ -217,7 +237,7 @@ SUDO_TIMESTAMP_TIMEOUT = -1   # sudo 密码记住多久，见下方说明
 
 **验证**：用新用户登录后执行 `sudo apt update`，能提权即配置成功。
 
-### 2. `secure_ssh.py` — SSH 加固
+### 2. `setup/secure_ssh.py` — SSH 加固
 
 **运行前修改：**
 
@@ -242,7 +262,7 @@ NEW_SSH_PORT = "12233"   # 改为你想要的端口（建议 1024–65535 之间
 
 重启后**不要关闭当前会话**，先另开一个终端用新端口登录验证成功，再退出旧会话。
 
-### 3. `setup_firewall.py` — UFW 防火墙
+### 3. `setup/setup_firewall.py` — UFW 防火墙
 
 **运行前修改：**
 
@@ -259,7 +279,7 @@ ALLOW_WEB = True   # 不部署网站的话改为 False（不放行 80/443）
 - 如果 SSH 已迁移到非 22 端口，会**临时保留 22 端口放行**作为迁移期保险，并在结尾提醒你：确认新端口可正常登录后，手动执行 `sudo ufw delete allow 22/tcp` 关闭旧端口；
 - 结尾自动打印当前所有放行规则。
 
-### 4. `install_fail2ban.py` — 防暴力破解
+### 4. `setup/install_fail2ban.py` — 防暴力破解
 
 **运行前修改：**
 
@@ -271,7 +291,7 @@ FINDTIME = 600    # 观察窗口（秒）：10 分钟
 MAXRETRY = 5      # 窗口内最大失败次数，超过即封禁
 ```
 
-**用文件追加白名单（推荐）**：不想把真实 IP 写进脚本的话，把 `fail2ban_ignoreip.example.txt` 复制为 `fail2ban_ignoreip.txt`（与脚本同目录），每行写一个 IP 或网段：
+**用文件追加白名单（推荐）**：不想把真实 IP 写进脚本的话，把 `setup/fail2ban_ignoreip.example.txt` 复制为 `fail2ban_ignoreip.txt`（同样放在 `setup/` 目录下），每行写一个 IP 或网段：
 
 ```text
 203.0.113.10          # 家里的固定 IP
@@ -299,7 +319,7 @@ sudo fail2ban-client status sshd     # 查看 sshd jail 的封禁情况
 sudo fail2ban-client set sshd unbanip 1.2.3.4   # 手动解封某个 IP
 ```
 
-### 5. `setup_auto_upgrades.py` — 自动安全更新
+### 5. `setup/setup_auto_upgrades.py` — 自动安全更新
 
 安装 `unattended-upgrades`，设置每天自动检查并安装更新（安全更新 + Debian 常规更新源）。
 
@@ -325,9 +345,12 @@ cat /var/log/unattended-upgrades/unattended-upgrades.log
 ### 6. `verify_server.py` — 服务器只读体检
 
 ```bash
-pyinfra root@1.2.3.4 verify_server.py
-pyinfra 1.2.3.4 --user myuser --port 12233 --sudo-password '密码' verify_server.py
+pyinfra -y root@1.2.3.4 verify_server.py
+pyinfra -y 1.2.3.4 --user myuser --port 12233 --sudo-password '密码' verify_server.py
+pyinfra -y @local verify_server.py      # 直接在服务器本机上执行
 ```
+
+> 加 `-y` 是为了跳过 pyinfra 结尾的 `Execute? [y/n]` 确认。本脚本没有任何操作，「Detected changes」表格是空的，体检报告在这个提示出现**之前**就已经打印完了——不加 `-y` 时输入 y 或 n 都不会改变任何东西。提示里的「N warnings shown」指的就是报告的那些行，不是真的告警。
 
 **不修改服务器上的任何东西**，只读取状态并输出 PASS / WARN / FAIL 报告。各脚本结尾的汇总只验证自己那一项，这个脚本补的是**跨脚本的一致性**：
 
@@ -365,4 +388,4 @@ python check_access.py 1.2.3.4 --user myuser --port 12233 --identity ~/.ssh/id_e
 - **每个脚本先用 `--dry` 试运行**，确认变更内容符合预期再正式执行；
 - 修改 SSH 配置后，**在旧会话保持连接的情况下**另开终端验证新端口登录，验证通过前不要退出旧会话；
 - 云服务器（阿里云、AWS 等）除了 UFW，还需在**控制台安全组**中放行新 SSH 端口；
-- `secure_ssh.py` 会自动备份原配置到 `/etc/ssh/sshd_config.bak`（仅首次运行时创建），出问题可通过云控制台的 VNC/串口终端恢复。
+- `setup/secure_ssh.py` 会自动备份原配置到 `/etc/ssh/sshd_config.bak`（仅首次运行时创建），出问题可通过云控制台的 VNC/串口终端恢复。

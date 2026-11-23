@@ -7,13 +7,19 @@ from pyinfra.facts.server import Command
 # ==========================================
 # 服务器安全加固【只读】验证脚本
 # ==========================================
-# 用途：检查本目录下其他脚本（create_sudo_user.py / secure_ssh.py / setup_firewall.py /
-# install_fail2ban.py / setup_auto_upgrades.py）的加固结果是否真正生效，
+# 用途：检查 setup/ 目录下各脚本（setup/create_sudo_user.py / setup/secure_ssh.py / setup/setup_firewall.py /
+# setup/install_fail2ban.py / setup/setup_auto_upgrades.py）的加固结果是否真正生效，
 # 并重点找出会导致“被锁死在服务器外”的配置问题。
 #
-# 用法：
-#   pyinfra root@你的服务器IP verify_server.py
-#   pyinfra 你的服务器IP --user 用户名 --port 端口 [--sudo-password '密码'] verify_server.py
+# 用法（-y 用于跳过结尾的 Execute? 确认，见下方说明）：
+#   pyinfra -y root@你的服务器IP verify_server.py
+#   pyinfra -y 你的服务器IP --user 用户名 --port 端口 [--sudo-password '密码'] verify_server.py
+#   pyinfra -y @local verify_server.py
+#
+# 关于结尾的 "Detected changes ... Execute? [y/n]"：
+# 这是 pyinfra 固定会问的一句。本脚本没有任何操作，所以变更表格是空的，
+# 报告在这个提示出现之前就已经打印完毕；输入 y 或 n 都不会改变服务器上的任何东西。
+# 提示中的 "N warnings shown" 指的是报告本身的那些行（报告通过 logger.warning 输出）。
 #
 # 【只读保证】
 # 本脚本没有使用 pyinfra.operations 中的任何操作，只通过 host.get_fact(Command, ...)
@@ -28,7 +34,7 @@ from pyinfra.facts.server import Command
 EXPECTED_USER = ""
 
 # ==========================================
-# 🛡️ 前置检查：提权方式（与 create_sudo_user.py 相同的判断逻辑）
+# 🛡️ 前置检查：提权方式（与 setup/create_sudo_user.py 相同的判断逻辑）
 # ==========================================
 # 精简版 Debian 可能根本没有安装 sudo，所以先用【不带 sudo】的命令探测：
 # 1. 当前连接用户是不是 root —— root 直接执行命令，不再套一层 sudo；
@@ -120,7 +126,7 @@ else:
     add(
         SEC_SUDO, "FAIL", "sudo 未安装",
         "普通用户无法提权。一旦禁用 root 登录，将没有任何账户能执行管理员操作。",
-        "用 root 执行：apt install sudo（或重新运行 create_sudo_user.py）",
+        "用 root 执行：apt install sudo（或重新运行 setup/create_sudo_user.py）",
         lockout=True,
     )
 
@@ -142,7 +148,7 @@ else:
     add(
         SEC_USERS, "FAIL", "sudo 组中没有任何用户",
         "禁用 root 登录后，将没有任何账户能执行管理员操作。",
-        "运行 create_sudo_user.py 创建 sudo 用户",
+        "运行 setup/create_sudo_user.py 创建 sudo 用户",
         lockout=True,
     )
 
@@ -199,7 +205,7 @@ for user in USERS_TO_CHECK:
         add(
             SEC_USERS, "FAIL", f"用户 {user} 不存在",
             "",
-            "检查 EXPECTED_USER 是否填写正确，或运行 create_sudo_user.py 创建该用户",
+            "检查 EXPECTED_USER 是否填写正确，或运行 setup/create_sudo_user.py 创建该用户",
         )
         continue
 
@@ -211,7 +217,7 @@ for user in USERS_TO_CHECK:
     key_count = 0
     if home:
         auth_file = shlex.quote(home.rstrip("/") + "/.ssh/authorized_keys")
-        # 与 secure_ssh.py 相同的匹配规则：ssh-/ecdsa-/sk- 开头的有效公钥行。
+        # 与 setup/secure_ssh.py 相同的匹配规则：ssh-/ecdsa-/sk- 开头的有效公钥行。
         # 无匹配时 grep -c 输出 "0"；文件不存在时输出为空，两种情况都按 0 处理。
         key_count = parse_int(probe(f"grep -cE '^(ssh-|ecdsa-|sk-)' {auth_file} 2>/dev/null"))
 
@@ -231,7 +237,7 @@ for user in USERS_TO_CHECK:
         )
 
     # 密码状态 —— 这是最容易被忽略的锁死原因：
-    # create_sudo_user.py 只写入公钥、不设置密码时，该用户的密码处于【锁定】状态。
+    # setup/create_sudo_user.py 只写入公钥、不设置密码时，该用户的密码处于【锁定】状态。
     # 他能用密钥登录，但执行 sudo 时系统会要求输入“他自己的密码”——而他根本没有密码。
     # 此时一旦禁用了 root 登录，就再也没有人能获得 root 权限。
     if pw == "P":
@@ -322,7 +328,7 @@ else:
         add(
             SEC_SSHD, "WARN", "SSH 端口仍为默认的 22",
             "默认端口是自动化扫描和暴力破解的首要目标。",
-            "运行 secure_ssh.py 更改端口",
+            "运行 setup/secure_ssh.py 更改端口",
         )
     else:
         add(SEC_SSHD, "PASS", f"SSH 端口（配置值）：{CFG_PORTS_STR}")
@@ -334,14 +340,14 @@ else:
         add(
             SEC_SSHD, "WARN", "PermitRootLogin = yes（root 仍可用密码直接登录）",
             "root 是暴力破解的首要目标。",
-            "确认 sudo 用户可以登录并能使用 sudo 后，运行 secure_ssh.py",
+            "确认 sudo 用户可以登录并能使用 sudo 后，运行 setup/secure_ssh.py",
         )
     else:
         # prohibit-password / without-password / forced-commands-only：root 仍可用密钥登录
         add(
             SEC_SSHD, "WARN", f"PermitRootLogin = {PERMIT_ROOT or '未知'}",
-            "root 仍可通过密钥登录（secure_ssh.py 的目标值为 no）。",
-            "确认 sudo 用户可以登录并能使用 sudo 后，运行 secure_ssh.py；"
+            "root 仍可通过密钥登录（setup/secure_ssh.py 的目标值为 no）。",
+            "确认 sudo 用户可以登录并能使用 sudo 后，运行 setup/secure_ssh.py；"
             "并检查 /etc/ssh/sshd_config.d/*.conf 是否覆盖了该值",
         )
 
@@ -479,7 +485,7 @@ if not HAS_UFW:
     add(
         SEC_UFW, "WARN", "UFW 未安装",
         "服务器没有启用主机防火墙（如仅依赖云厂商安全组，可忽略）。",
-        "运行 setup_firewall.py",
+        "运行 setup/setup_firewall.py",
     )
 else:
     ufw_out = probe("ufw status verbose 2>/dev/null")
@@ -487,7 +493,7 @@ else:
         add(
             SEC_UFW, "WARN", "UFW 已安装但未启用",
             ufw_out.splitlines()[0] if ufw_out else "（ufw status 无输出）",
-            "运行 setup_firewall.py",
+            "运行 setup/setup_firewall.py",
         )
     else:
         add(SEC_UFW, "PASS", "UFW 已启用")
@@ -543,7 +549,7 @@ else:
                     f"重启 sshd 使新端口生效，或临时执行：sudo ufw allow {port}/tcp",
                 )
 
-        # 已迁移到新端口，但 22 端口仍放行（setup_firewall.py 迁移期会临时保留）
+        # 已迁移到新端口，但 22 端口仍放行（setup/setup_firewall.py 迁移期会临时保留）
         if CFG_PORTS and 22 not in CFG_PORTS and any(ufw_spec_covers(s, 22) for s in allow_specs):
             add(
                 SEC_UFW, "WARN", "22 端口仍在 UFW 中放行",
@@ -610,7 +616,7 @@ def f2b_port_ranges(value):
 HAS_F2B = probe("command -v fail2ban-client >/dev/null 2>&1 && echo yes || echo no") == "yes"
 
 if not HAS_F2B:
-    add(SEC_F2B, "WARN", "fail2ban 未安装", "SSH 端口没有暴力破解防护。", "运行 install_fail2ban.py")
+    add(SEC_F2B, "WARN", "fail2ban 未安装", "SSH 端口没有暴力破解防护。", "运行 setup/install_fail2ban.py")
 else:
     f2b_active = probe("systemctl is-active fail2ban 2>/dev/null")
     if f2b_active == "active":
@@ -627,7 +633,7 @@ else:
         add(
             SEC_F2B, "WARN", "sshd jail 未运行",
             "",
-            "运行 install_fail2ban.py；排查：sudo fail2ban-client status",
+            "运行 setup/install_fail2ban.py；排查：sudo fail2ban-client status",
         )
     else:
         banned = re.search(r"Currently banned:\s*(\d+)", jail_status)
@@ -680,7 +686,7 @@ uu_installed = probe(
 if uu_installed:
     add(SEC_APT, "PASS", "unattended-upgrades 已安装")
 else:
-    add(SEC_APT, "WARN", "unattended-upgrades 未安装", "", "运行 setup_auto_upgrades.py")
+    add(SEC_APT, "WARN", "unattended-upgrades 未安装", "", "运行 setup/setup_auto_upgrades.py")
 
 # 预期输出：APT::Periodic::Unattended-Upgrade "1";
 # 用 grep 精确筛选这一项：旧版 apt-config 会忽略参数输出全部配置，直接匹配 "1" 可能误判
@@ -691,7 +697,7 @@ else:
     add(
         SEC_APT, "WARN", "自动更新未启用",
         f"当前值：{uu_config or '（未设置）'}",
-        "运行 setup_auto_upgrades.py；手动查看：apt-config dump APT::Periodic",
+        "运行 setup/setup_auto_upgrades.py；手动查看：apt-config dump APT::Periodic",
     )
 
 # ==========================================

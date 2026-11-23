@@ -123,7 +123,7 @@ if not IS_ROOT and not HAS_SUDO:
     logger.error("结  果：当前连接用户不是 root，且服务器上没有安装 sudo！")
     logger.error("风  险：没有任何提权手段，无法创建用户。")
     logger.error("解决办法：改用 root 连接运行本脚本（会自动安装 sudo），例如：")
-    logger.error("        pyinfra root@你的服务器IP create_sudo_user.py")
+    logger.error("        pyinfra root@你的服务器IP setup/create_sudo_user.py")
     logger.error("-" * 60)
     logger.error("🛑 脚本已中止，未对服务器进行任何修改。")
     logger.error("=" * 60)
@@ -131,7 +131,7 @@ if not IS_ROOT and not HAS_SUDO:
 
 # 读取当前连接账户已有的公钥（见顶部 COPY_CURRENT_USER_KEYS 的说明）
 # 读的是自己家目录下的文件，不需要提权；文件不存在时输出为空。
-# 与 secure_ssh.py 相同的匹配规则：只取 ssh-/ecdsa-/sk- 开头的有效公钥行。
+# 与 setup/secure_ssh.py 相同的匹配规则：只取 ssh-/ecdsa-/sk- 开头的有效公钥行。
 MANUAL_KEYS = [key.strip() for key in PUBLIC_KEYS]
 COPIED_KEYS = []
 if COPY_CURRENT_USER_KEYS:
@@ -148,7 +148,7 @@ if COPY_CURRENT_USER_KEYS:
 ALL_KEYS = MANUAL_KEYS + COPIED_KEYS
 
 # 0. 确保 sudo 已安装（仅 root 连接时需要处理）
-# 新用户之后要靠 sudo 提权，后续的 secure_ssh.py 等脚本也都依赖 sudo，
+# 新用户之后要靠 sudo 提权，后续的 setup/secure_ssh.py 等脚本也都依赖 sudo，
 # 所以必须在创建用户之前把它装好。apt.packages 是幂等的：已安装则不做任何事。
 # （非 root 连接能走到这里，说明 sudo 已经存在，无需安装。）
 if IS_ROOT:
@@ -223,7 +223,7 @@ else:
 #
 # 所以无论是否填写了公钥，都必须用 root 登录服务器执行一次 `passwd your_username`。
 # 这个密码只在登录后给 sudo 使用，SSH 仍可保持仅密钥登录（PasswordAuthentication no）。
-# ⚠️ 必须在运行 secure_ssh.py 禁用 root 登录【之前】完成，否则将没有任何账户能提权。
+# ⚠️ 必须在运行 setup/secure_ssh.py 禁用 root 登录【之前】完成，否则将没有任何账户能提权。
 
 # 【验证新用户】
 # 设置好密码或密钥后，退出 root 登录，然后用你的新用户名重新登录：
@@ -293,7 +293,7 @@ def print_summary():
         logger.warning("🔒 还差一步（必须做）：用 root 登录服务器，为该用户设置密码：")
         logger.warning(f"👉 passwd {TARGET_USERNAME}")
         logger.warning("   密钥只管登录，sudo 验证的是这个密码；没有密码就无法提权。")
-        logger.warning("   ⚠️ 必须在运行 secure_ssh.py 禁用 root 登录【之前】完成，否则会被锁死！")
+        logger.warning("   ⚠️ 必须在运行 setup/secure_ssh.py 禁用 root 登录【之前】完成，否则会被锁死！")
         if not ALL_KEYS:
             logger.warning("   （建议同时在脚本顶部填写 PUBLIC_KEYS 后重新运行，改用更安全的密钥登录）")
     logger.warning("=" * 60)
