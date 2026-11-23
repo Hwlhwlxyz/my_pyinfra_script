@@ -1,5 +1,7 @@
 import io
-from pyinfra.operations import apt, files, server
+from pyinfra import host, logger
+from pyinfra.facts.server import Command
+from pyinfra.operations import apt, files, python, server
 
 # ==========================================
 # 自动更新配置脚本 (Debian 系)
@@ -60,39 +62,57 @@ files.line(
     _sudo=True,
 )
 
-# 开启删除不再需要的旧内核 (Remove-Unused-Kernel-Packages)
-# files.line(
-#     name="Enable automatic removal of unused kernel packages",
-#     path="/etc/apt/apt.conf.d/50unattended-upgrades",
-#     line=r'Unattended-Upgrade::Remove-Unused-Kernel-Packages',
-#     replace='Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";',
-#     _sudo=True,
-# )
+# 自动清理相关的可选项：把想启用的项改为 True 即可，无需再复制粘贴操作代码
+CLEANUP_OPTIONS = {
+    # 删除不再需要的旧内核
+    "Remove-Unused-Kernel-Packages": False,
+    # 软件包更新后不再需要时，删除新产生的未使用依赖
+    "Remove-New-Unused-Dependencies": False,
+    # 删除未使用的依赖
+    "Remove-Unused-Dependencies": False,
+}
 
-# 开启如果软件包更新后不再需要，则删除未使用的依赖 (Remove-New-Unused-Dependencies)
-# files.line(
-#     name="Enable automatic removal of new unused dependencies",
-#     path="/etc/apt/apt.conf.d/50unattended-upgrades",
-#     line=r'Unattended-Upgrade::Remove-New-Unused-Dependencies',
-#     replace='Unattended-Upgrade::Remove-New-Unused-Dependencies "true";',
-#     _sudo=True,
-# )
+for option, enabled in CLEANUP_OPTIONS.items():
+    if enabled:
+        files.line(
+            name=f"Enable Unattended-Upgrade::{option}",
+            path="/etc/apt/apt.conf.d/50unattended-upgrades",
+            line=rf"Unattended-Upgrade::{option}",
+            replace=f'Unattended-Upgrade::{option} "true";',
+            _sudo=True,
+        )
 
-# 开启删除未使用的依赖 (Remove-Unused-Dependencies)
-# files.line(
-#     name="Enable automatic removal of unused dependencies",
-#     path="/etc/apt/apt.conf.d/50unattended-upgrades",
-#     line=r'Unattended-Upgrade::Remove-Unused-Dependencies',
-#     replace='Unattended-Upgrade::Remove-Unused-Dependencies "true";',
-#     _sudo=True,
-# )
+# 4. 打印执行结果汇总，并从服务器实际读取配置进行验证（预期值为 "1"）
+def print_summary():
+    result = host.get_fact(
+        Command,
+        "apt-config dump APT::Periodic::Unattended-Upgrade",
+        _sudo=True,
+    )
 
-# 4. 检测配置
-# 打印配置以确保自动更新已经被正确设置（预期回馈有 "1"）
-server.shell(
-    name="Check APT auto-upgrade configuration",
-    commands=[
-        "apt-config dump APT::Periodic::Unattended-Upgrade"
-    ],
-    _sudo=True,
+    logger.warning("\n" + "=" * 60)
+    logger.warning("📋 执行结果汇总")
+    logger.warning("=" * 60)
+    logger.warning("✅ unattended-upgrades： 已安装")
+    logger.warning("✅ 更新频率：            每天自动检查并安装一次")
+    logger.warning("✅ 更新范围：            安全更新 + Debian 常规更新源 (-updates)")
+    for option, enabled in CLEANUP_OPTIONS.items():
+        state = "已开启" if enabled else "未开启（默认）"
+        logger.warning(f"{'✅' if enabled else '➖'} 自动清理 {option}： {state}")
+    logger.warning("-" * 60)
+    if result and '"1"' in result:
+        logger.warning(f"🔍 服务器配置验证通过： {result.strip()}")
+    else:
+        logger.warning("❌ 验证失败：未读取到预期配置（应为 \"1\"），请登录服务器检查：")
+        logger.warning("   apt-config dump APT::Periodic")
+        if result:
+            logger.warning(f"   当前实际值：{result.strip()}")
+    logger.warning("-" * 60)
+    logger.warning("👉 模拟运行一次自动更新： sudo unattended-upgrade --dry-run --debug")
+    logger.warning("👉 更新日志： /var/log/unattended-upgrades/unattended-upgrades.log")
+    logger.warning("=" * 60 + "\n")
+
+python.call(
+    name="Print auto-upgrade summary",
+    function=print_summary,
 )
