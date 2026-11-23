@@ -13,6 +13,8 @@
 | `setup_firewall.py` | 安装并配置 UFW 防火墙，自动检测并放行 SSH 实际端口 |
 | `install_fail2ban.py` | 安装 fail2ban，自动封禁 SSH 暴力破解来源 IP |
 | `setup_auto_upgrades.py` | 配置 unattended-upgrades 自动安装安全更新 |
+| `verify_server.py` | **只读体检**：通过 pyinfra 一次性核对以上各项在服务器上的实际状态，并找出相互矛盾的配置 |
+| `check_access.py` | **防锁死验证**：在任意外部电脑上运行（不依赖 pyinfra），证明新端口 + 新用户真的能登录、能提权 |
 
 ## 前置条件
 
@@ -79,12 +81,30 @@ uv run pyinfra --version     # 通过 uv run 使用虚拟环境中的 pyinfra
 
 > 下文示例统一写作 `pyinfra ...`（方式 A）。使用方式 B 时替换为 `uvx pyinfra ...`，方式 C 时替换为 `uv run pyinfra ...`，其余参数完全相同。
 
+**第 4 步：确认本机有 `~/.ssh/known_hosts`**
+
+pyinfra 首次连接新服务器时，会把服务器的主机指纹追加写入本机的 `~/.ssh/known_hosts`。在一台从未用过 SSH 的机器上（新装系统、容器、CI）：如果只是缺 `known_hosts` 文件，通常只会看到一条 `Failed to load host keys` 警告；如果连 `~/.ssh` 目录都不存在，写入指纹时会报 `No such file or directory: .../.ssh/known_hosts` 并导致连接失败。
+
+本目录下的 `group_data/all.py` 会在连接前自动创建该目录和空文件，所以**只要在 `pyinfra_script` 目录下执行 pyinfra 就无需手动处理**。如果在其他目录执行，或自动创建失败，手动执行一次即可：
+
+```bash
+# Linux / macOS
+mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/known_hosts
+
+# Windows (PowerShell)
+New-Item -ItemType Directory -Force "$HOME\.ssh" | Out-Null
+if (-not (Test-Path "$HOME\.ssh\known_hosts")) { New-Item -ItemType File "$HOME\.ssh\known_hosts" | Out-Null }
+```
+
+> 这只是补齐一个空文件，并没有关闭主机指纹校验：首次连接仍会询问是否信任该服务器，请核对指纹后输入 `y`。
+
 ### 远程（目标服务器）
 
 - Debian 11/12 或 Ubuntu 20.04+；
 - 能通过 SSH 连接（首次初始化通常用 root，之后建议改用 sudo 用户）；
-- 所有脚本内部都使用 `_sudo=True`，因此连接用户必须是 root 或具备 sudo 权限；
-- **无需**在目标服务器上安装 uv / Python / pyinfra——pyinfra 从本地通过 SSH 下发命令，服务器侧零依赖。
+- **sudo**：精简版 Debian 镜像默认不带 sudo。`create_sudo_user.py` 用 root 连接时不依赖 sudo，并会自动安装它；其余四个脚本内部都使用 `_sudo=True`，要求服务器上已有 sudo——所以请**务必先运行 `create_sudo_user.py`**（见下方「推荐执行顺序」）；
+- 连接用户必须是 root 或具备 sudo 权限；
+- **无需**在目标服务器上安装 uv / Python / pyinfra——pyinfra 从本地通过 SSH 下发命令。
 
 ## 基本用法
 
@@ -127,10 +147,12 @@ hosts = ["1.2.3.4", "5.6.7.8"]
 1. create_sudo_user.py    创建 sudo 用户（并配置公钥）
 2. secure_ssh.py          改端口 + 禁 root（写入配置，不重启服务）
 3. setup_firewall.py      启用 UFW，放行新 SSH 端口
-4. 手动重启 sshd           确认无误后：sudo systemctl restart sshd
-5. 用新端口+新用户重新登录验证
-6. install_fail2ban.py    安装 fail2ban
-7. setup_auto_upgrades.py 配置自动更新
+4. verify_server.py       重启前体检：确认没有「🔒 锁死风险」项再继续
+5. 手动重启 sshd           确认无误后：sudo systemctl restart sshd（不要关闭当前会话）
+6. check_access.py        在外部电脑上验证新端口+新用户能登录、能 sudo，通过后才关闭旧会话
+7. install_fail2ban.py    安装 fail2ban
+8. setup_auto_upgrades.py 配置自动更新
+9. verify_server.py       全部完成后再体检一次
 ```
 
 ---
@@ -145,10 +167,27 @@ hosts = ["1.2.3.4", "5.6.7.8"]
 TARGET_USERNAME = "i"    # 改为你想要的用户名
 PUBLIC_KEYS = []         # （强烈推荐）填入你的 SSH 公钥
 # 例如：PUBLIC_KEYS = ["ssh-ed25519 AAAAC3... you@example.com"]
+SUDO_TIMESTAMP_TIMEOUT = -1   # sudo 密码记住多久，见下方说明
 ```
 
-- 填写了 `PUBLIC_KEYS`：公钥会自动写入新用户的 `authorized_keys`，运行后可直接密钥登录，无需设置密码；
-- 留空 `[]`：需要之后在服务器上手动执行 `passwd 用户名` 设置密码（脚本结尾会打印提醒）。
+- 填写了 `PUBLIC_KEYS`：公钥会自动写入新用户的 `authorized_keys`，运行后可直接密钥登录；
+- 留空 `[]`：只能靠密码登录，不推荐。
+
+**无论是否填写公钥，都必须给新用户设置密码**：密钥只负责登录，`sudo` 验证的是用户自己的密码，只有密钥、没有密码的用户无法提权。脚本运行后请用 root 登录服务器执行一次 `passwd 用户名`（脚本结尾会读取实际密码状态并提醒）。这个密码只在登录后给 sudo 用，SSH 仍可保持仅密钥登录。
+
+> ⚠️ 必须在运行 `secure_ssh.py` 禁用 root 登录**之前**设好密码，否则将没有任何账户能提权。
+
+**sudo 密码记住多久（`SUDO_TIMESTAMP_TIMEOUT`，单位分钟）**：
+
+| 值 | 效果 |
+|----|------|
+| `-1`（默认） | 每次 SSH 连接只需输入一次密码，之后这个连接里的 sudo 不再询问；断开重连或新开终端窗口后重新询问 |
+| `15` 等正数 | 输入一次后该分钟数内免输 |
+| `None` | 不配置，保持系统默认（15 分钟），并移除脚本之前写入的配置 |
+
+配置写在 `/etc/sudoers.d/90-session-用户名`，只对该用户生效，写入前会用 `visudo` 校验语法。`-1` 意味着已经 sudo 过的终端在断开前一直拥有管理员权限，离开电脑时请锁屏；随时可执行 `sudo -k` 让当前终端立即失效。
+
+**sudo 依赖处理**：脚本会先探测连接用户和服务器上的 sudo——用 root 连接时直接执行（不套 sudo），并在创建用户前自动 `apt install sudo`；用普通用户连接而服务器又没有 sudo 时，会打印原因并中止。
 
 **内置前置检查**：脚本会校验 `PUBLIC_KEYS` 的内容——如果误粘贴了**私钥**（`PRIVATE KEY`）或格式无效的内容，会打印失败原因并**立即中止，不对服务器做任何修改**（私钥绝不能上传到服务器）。
 
@@ -244,6 +283,42 @@ CLEANUP_OPTIONS = {
 sudo unattended-upgrade --dry-run --debug   # 模拟一次自动更新
 cat /var/log/unattended-upgrades/unattended-upgrades.log
 ```
+
+### 6. `verify_server.py` — 服务器只读体检
+
+```bash
+pyinfra root@1.2.3.4 verify_server.py
+pyinfra 1.2.3.4 --user myuser --port 12233 --sudo-password '密码' verify_server.py
+```
+
+**不修改服务器上的任何东西**，只读取状态并输出 PASS / WARN / FAIL 报告。各脚本结尾的汇总只验证自己那一项，这个脚本补的是**跨脚本的一致性**：
+
+- sudo 用户是否有公钥、**是否有可用密码**（只配了公钥的用户密码是锁定的，`sudo` 会要一个不存在的密码——禁用 root 后就没人能提权了）；
+- `sshd -T` 的最终生效值（含 `sshd_config.d` 覆盖）与 sshd **当前实际监听**的端口是否一致（不一致说明还没重启）；
+- UFW 是否放行了 SSH 的生效端口、fail2ban 的 jail 是否覆盖该端口；
+- 自动更新是否启用。
+
+可选：把脚本顶部的 `EXPECTED_USER` 改为你的日常用户名，只检查这一个用户。
+
+> 它是通过**已有连接**执行的，证明不了“新开一个连接还能不能登录”——那是 `check_access.py` 的事。
+
+### 7. `check_access.py` — 外部电脑上的防锁死验证
+
+在**任意一台外部电脑**上运行，只需要 Python 3.9+ 和系统自带的 `ssh` 命令，不需要 pyinfra：
+
+```bash
+# 重启 sshd 之后、关闭旧会话之前
+python check_access.py 1.2.3.4 --user myuser --port 12233
+
+# 指定私钥；首次连接新端口时接受并记录主机指纹
+python check_access.py 1.2.3.4 --user myuser --port 12233 --identity ~/.ssh/id_ed25519 --accept-new
+```
+
+依次检查：新端口能否连通 → 新用户能否用密钥登录 → 能否 sudo（及密码状态）→ root 是否已被拒绝 → 旧端口是否还开着。最后给出唯一结论：**「✅ 可以安全关闭旧会话」** 或 **「🛑 不要关闭当前已登录的会话！」**（退出码分别为 0 / 1）。
+
+- 换端口后第一次连接，本机还不认识这个「主机 + 端口」的指纹，脚本默认会报失败并提示核对办法；核对后加 `--accept-new` 重跑。
+- 如果 sudo 需要密码，脚本无法替你验证密码对不对，只能确认密码已设置；结论里会提醒你在新会话中手动执行一次 `sudo -v`。
+- 「root 是否被拒绝」这一项会故意发起一次失败的 root 登录，可能被 fail2ban 计数。不要短时间内反复运行；确认过之后可加 `--skip-root-check` 跳过。
 
 ---
 
